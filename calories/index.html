@@ -349,10 +349,12 @@ function micUI(){
 }
 function startDict(){
   base=$('an-hint').value;if(base&&!/\s$/.test(base))base+=' ';autoGo=true;
-  dict.start().catch(e=>{autoGo=false;const m={not_granted:'Микрофон не разрешён — можно напечатать текстом.',dismissed:'Диктовка не началась — нажмите ещё раз.',rate_limited:'Микрофон занят, попробуйте через минуту.',unavailable:'Диктовка недоступна в этом окне.'};if(e?.code!=='stopped')$('an-status').textContent=m[e?.code]||'Не удалось включить микрофон.'});
+  clearTimeout(window._dt);window._dt=setTimeout(()=>{if(dictState!=='listening'){autoGo=false;dict?.stop().catch(()=>{});dict=null;listening=false;micUI();kbDict('Микрофон приложения не включился. ')}},8000);
+  dict.start().catch(e=>{autoGo=false;if(e?.code==='not_granted'||e?.code==='unavailable'||e?.code==='no_gesture'){clearTimeout(window._dt);dict=null;listening=false;micUI();kbDict('Микрофон приложения недоступен. ');return}const m={not_granted:'Микрофон не разрешён — можно напечатать текстом.',dismissed:'Диктовка не началась — нажмите ещё раз.',rate_limited:'Микрофон занят, попробуйте через минуту.',unavailable:'Диктовка недоступна в этом окне.'};if(e?.code!=='stopped')$('an-status').textContent=m[e?.code]||'Не удалось включить микрофон.'});
 }
 const KB='Нажмите значок микрофона 🎤 на клавиатуре телефона и говорите, что съели. Потом нажмите «Посчитать».';
-function kbDict(){$('an-status').textContent=KB;$('an-hint').focus()}
+let dictState='idle';
+function kbDict(pre){$('an-status').textContent=(typeof pre==='string'?pre:'')+KB;$('an-redo').textContent='Посчитать';$('an-hint').focus()}
 function toggleDict(){if(!dict){kbDict();return}if(listening){dict.stop().catch(()=>{})}else startDict()}
 $('dict').onclick=()=>{
   if(listening){dict.stop().catch(()=>{});return}
@@ -365,7 +367,9 @@ window.claude?.use('dictation')?.then(d=>{
   d.onPartial(({text})=>{$('an-hint').value=base+text});
   d.onFinal(({text})=>{base+=text;$('an-hint').value=base});
   d.onState(({state,reason})=>{
-    listening=state!=='idle';micUI();
+    dictState=state;listening=state!=='idle';micUI();
+    if(state==='starting')$('an-status').textContent='Включаю микрофон… если появится вопрос — разрешите.';
+    if(state==='listening'){clearTimeout(window._dt);$('an-status').textContent='Слушаю — говорите, что съели. Закончили — нажмите «Стоп — посчитать».'}
     if(state!=='idle')return;
     if(reason==='unavailable'){dict=null;kbDict()}
     if(autoGo&&(reason==='stopped'||reason==='viewer_stopped')&&draft&&$('an-hint').value.trim()){autoGo=false;analyze()}
