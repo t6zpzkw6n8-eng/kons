@@ -120,6 +120,7 @@ textarea{width:100%;min-height:70px;resize:vertical}
       <div><img id="an-img" alt=""><textarea id="an-hint" placeholder="Уточнение: «порция ~250 г», «без масла», «соус отдельно»"></textarea><div class="row" style="margin-top:8px"><button id="an-mic" class="micb">Диктовать</button><button id="an-redo" style="flex:1">Пересчитать с уточнением</button></div></div>
       <div>
         <div class="status" id="an-status"></div>
+        <label class="fld" style="margin-bottom:12px">Название блюда<input id="an-name" maxlength="80" style="border:1px solid var(--line)" placeholder="Например: борщ со сметаной"></label>
         <div class="scroll"><table class="items"><thead><tr><th>Продукт</th><th>г</th><th>ккал</th><th>Б</th><th>Ж</th><th>У</th><th></th></tr></thead><tbody id="an-items"></tbody></table></div>
         <div class="row"><button id="an-add-row">+ продукт</button>
           <select id="an-meal" aria-label="Приём пищи"><option value="b">Завтрак</option><option value="l">Обед</option><option value="d">Ужин</option><option value="s">Перекус</option></select>
@@ -186,7 +187,7 @@ async function initStore(){
   }catch(e){$('store-note').textContent='Дневник хранится только в этом браузере.'}
 }
 async function saveMeal(m){
-  if(col){await col.doc(m.id).set(m)}else{meals.push(m);LS.set('kc_meals',meals);render()}
+  if(col){await col.doc(m.id).set(m)}else{meals=meals.filter(x=>x.id!==m.id);meals.push(m);LS.set('kc_meals',meals);render()}
 }
 async function delMeal(id){
   if(col){await col.doc(id).delete()}else{meals=meals.filter(m=>m.id!==id);LS.set('kc_meals',meals);render()}
@@ -261,14 +262,15 @@ function render(){
   $('sum').innerHTML=`<div><b>${r0(t.kcal).toLocaleString('ru')}</b><span>съедено, ккал</span></div><div><b>${ms.length}</b><span>${ms.length===1?'приём':'приёмов'} пищи</span></div><div><b>${g?Math.round(t.kcal/g*100):0}%</b><span>от нормы</span></div>`;
   $('meals').innerHTML=ms.length?ms.map(m=>{const [n,c]=MEAL[m.meal]||MEAL.s;const tm=new Date(m.t).toLocaleTimeString('ru',{hour:'2-digit',minute:'2-digit'});
     const th=m.thumb&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(m.thumb)?`<img class="th" src="${m.thumb}" alt="">`:`<div class="th" style="background:${c}">${esc(n[0])}</div>`;
-    return `<div class="meal">${th}<div><div class="nm">${esc(m.title||n)}</div><div class="sub">${esc(n)} · ${tm} · Б ${r0(m.p)} · Ж ${r0(m.f)} · У ${r0(m.c)}</div></div><div class="k">${r0(m.kcal)}<small style="font-size:12px"> ккал</small><button data-del="${esc(m.id)}">Удалить</button></div></div>`}).join('')
+    return `<div class="meal">${th}<div><div class="nm">${esc(m.title||n)}</div><div class="sub">${esc(n)} · ${tm} · Б ${r0(m.p)} · Ж ${r0(m.f)} · У ${r0(m.c)}</div></div><div class="k">${r0(m.kcal)}<small style="font-size:12px"> ккал</small><button data-edit="${esc(m.id)}">Изменить</button><button data-del="${esc(m.id)}">Удалить</button></div></div>`}).join('')
     :`<div class="empty">За этот день записей нет. Сфотографируйте тарелку — я посчитаю калории.</div>`;
   const days=[];for(let i=6;i>=0;i--){const d=new Date(day);d.setDate(d.getDate()-i);days.push(d)}
   const vals=days.map(d=>tot(meals.filter(m=>m.day===dkey(d))).kcal),mx=Math.max(g||0,...vals,1)*1.08;
   $('week').innerHTML=days.map((d,i)=>`<div><b>${vals[i]?r0(vals[i]):''}</b><i class="${g&&vals[i]>g?'over':''}" style="height:${vals[i]/mx*120}px"></i>${d.toLocaleDateString('ru',{weekday:'short'})}</div>`).join('');
   const has=vals.filter(v=>v>0);$('week-note').textContent=has.length?`В среднем ${r0(has.reduce((a,b)=>a+b,0)/has.length).toLocaleString('ru')} ккал в день${g?` при норме ${g.toLocaleString('ru')}`:''}. Красным — дни сверх нормы.`:'Здесь появится неделя, когда начнёте записывать еду.';
 }
-$('meals').onclick=e=>{const b=e.target.closest('[data-del]');if(!b)return;
+$('meals').onclick=e=>{const ed=e.target.closest('[data-edit]');if(ed){editMeal(ed.dataset.edit);return}
+  const b=e.target.closest('[data-del]');if(!b)return;
   if(b.dataset.armed){delMeal(b.dataset.del).catch(()=>{})}else{b.dataset.armed=1;b.textContent='Точно?';setTimeout(()=>{if(b.isConnected){delete b.dataset.armed;b.textContent='Удалить'}},3000)}};
 $('prev').onclick=()=>{day.setDate(day.getDate()-1);render()};
 $('next').onclick=()=>{day.setDate(day.getDate()+1);render()};
@@ -292,7 +294,7 @@ async function analyze(){
   try{
     const opt={signal:ctl.signal};if(draft.file)opt.images=[draft.blob];
     const r=await sample.json(input,opt);
-    draft.title=String(r?.title||'').slice(0,80);
+    draft.title=String(r?.title||'').slice(0,80);if(draft.title)$('an-name').value=draft.title;
     draft.items=(Array.isArray(r?.items)?r.items:[]).slice(0,20).map(i=>({name:String(i.name||'').slice(0,60),grams:r0(i.grams),kcal:r0(i.kcal),p:r0(i.p),f:r0(i.f),c:r0(i.c)}));
     $('an-status').textContent=(r?.note?String(r.note):'')||'Готово. Проверьте граммы — их можно поправить.';
     drawItems();
@@ -312,7 +314,7 @@ $('an-items').addEventListener('input',e=>{const tr=e.target.closest('tr'),k=e.t
 $('an-items').addEventListener('click',e=>{const b=e.target.closest('[data-rm]');if(b){draft.items.splice(+b.dataset.rm,1);drawItems()}});
 $('an-add-row').onclick=()=>{draft.items.push({name:'',grams:100,kcal:0,p:0,f:0,c:0});drawItems()};
 function openDraft(file,mode){
-  draft={file,items:[],title:''};$('an').hidden=false;$('an-hint').value='';$('an-meal').value=guessMeal();
+  draft={file,items:[],title:''};$('an').hidden=false;$('an-hint').value='';$('an-name').value='';$('an-meal').value=guessMeal();$('an-save').textContent='Добавить в дневник';
   $('an-img').hidden=!file;$('an-items').innerHTML='';drawTotal();
   $('an-title').textContent=file?'Анализ фото':mode==='text'?'Опишите, что съели':'Ввод вручную';
   $('an-redo').textContent=file?'Пересчитать с уточнением':'Посчитать';
@@ -330,11 +332,24 @@ $('gallery').onchange=e=>{onFile(e.target.files[0]);e.target.value=''};
 $('bytext').onclick=()=>{openDraft(null,'text');$('an-status').textContent=sample?'Напишите, что и сколько вы съели, и нажмите «Посчитать».':'Анализ недоступен — заполните таблицу вручную.';$('an-hint').focus()};
 $('manual').onclick=()=>{openDraft(null,'manual');draft.items.push({name:'',grams:100,kcal:0,p:0,f:0,c:0});drawItems();$('an-status').textContent='Впишите продукты и их калорийность.'};
 $('an-redo').onclick=analyze;
+function editMeal(id){
+  const m=meals.find(x=>x.id===id);if(!m)return;
+  openDraft(null,'text');
+  draft.editId=m.id;draft.orig=m;draft.title=m.title||'';if(m.thumb)draft.thumb=m.thumb;
+  draft.items=(Array.isArray(m.items)&&m.items.length?m.items:[{name:m.title||'',grams:0,kcal:m.kcal,p:m.p,f:m.f,c:m.c}]).map(i=>({...i}));
+  $('an-name').value=m.title||'';$('an-meal').value=m.meal||'s';
+  if(m.thumb&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(m.thumb)){$('an-img').src=m.thumb;$('an-img').hidden=false}
+  $('an-title').textContent='Изменить запись';$('an-save').textContent='Сохранить изменения';
+  $('an-hint').placeholder='Можно описать заново и нажать «Пересчитать» — или просто поправить таблицу';$('an-redo').textContent='Пересчитать';
+  $('an-status').textContent='Поменяйте название, граммы или продукты. При смене граммов калории пересчитаются сами.';
+  drawItems();
+}
 $('an-cancel').onclick=()=>{autoGo=false;if(listening)dict?.stop().catch(()=>{});ctl?.abort();draft=null;$('an').hidden=true};
 $('an-save').onclick=async()=>{
   if(!draft)return;const items=draft.items.filter(i=>i.name||i.kcal);if(!items.length){$('an-status').textContent='Нет продуктов для записи.';return}
   const t=tot(items),now=new Date(),d=new Date(day);d.setHours(now.getHours(),now.getMinutes());
-  const m={kind:'meal',id:'m'+Date.now(),day:dkey(day),t:d.getTime(),meal:$('an-meal').value,title:draft.title||items.map(i=>i.name).filter(Boolean).slice(0,3).join(', ')||MEAL[$('an-meal').value][0],
+  const o=draft.orig;
+  const m={kind:'meal',id:o?o.id:'m'+Date.now(),day:o?o.day:dkey(day),t:o?o.t:d.getTime(),meal:$('an-meal').value,title:$('an-name').value.trim()||draft.title||items.map(i=>i.name).filter(Boolean).slice(0,3).join(', ')||MEAL[$('an-meal').value][0],
     items,kcal:r0(t.kcal),p:r0(t.p),f:r0(t.f),c:r0(t.c)};if(draft.thumb)m.thumb=draft.thumb;
   $('an-save').disabled=true;
   try{await saveMeal(m);draft=null;$('an').hidden=true;window.scrollTo({top:0,behavior:'smooth'})}
