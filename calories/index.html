@@ -33,6 +33,11 @@ button:disabled{opacity:.5;cursor:default}
 .ctr small{color:var(--mut);font-size:15px}
 .shoot{display:flex;align-items:center;justify-content:center;gap:12px;width:100%;background:var(--tom);color:#fff;border:0;border-radius:18px;min-height:64px;font-size:19px;margin-bottom:10px}
 .shoot:hover{filter:brightness(1.05)}
+.shoot.mic{background:var(--bg);color:var(--green);border:2px solid var(--green);min-height:56px;font-size:17px}
+.micb.on,.shoot.mic.on{background:var(--tom);border-color:var(--tom);color:#fff}
+.micb.on{animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 8px color-mix(in oklab,var(--tom) 25%,transparent)}}
+@media(prefers-reduced-motion:reduce){.micb.on{animation:none}}
 .alt{display:flex;gap:8px;flex-wrap:wrap}.alt button{flex:1 1 10em}
 .macros{display:grid;gap:14px;margin:26px 0 8px}
 .mrow .lab{display:flex;justify-content:space-between;gap:10px;font-weight:600}
@@ -101,6 +106,7 @@ textarea{width:100%;min-height:70px;resize:vertical}
       <input type="file" id="photo" accept="image/*" capture="environment" hidden>
       <input type="file" id="gallery" accept="image/*" hidden>
       <button class="shoot" id="shoot"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="4"/></svg>Сфотографировать еду</button>
+      <button class="shoot mic" id="dict" hidden><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>Надиктовать, что съели</button>
       <div class="alt"><button id="pick">Фото из галереи</button><button id="bytext">Описать словами</button><button id="manual">Ввести вручную</button></div>
       <div class="macros" id="macros"></div>
       <div class="sum" id="sum"></div>
@@ -111,7 +117,7 @@ textarea{width:100%;min-height:70px;resize:vertical}
   <div class="panel an-wrap" id="an" hidden style="margin-top:28px">
     <h2 id="an-title">Анализ блюда</h2>
     <div class="an">
-      <div><img id="an-img" alt=""><textarea id="an-hint" placeholder="Уточнение: «порция ~250 г», «без масла», «соус отдельно»"></textarea><button id="an-redo" style="width:100%;margin-top:8px">Пересчитать с уточнением</button></div>
+      <div><img id="an-img" alt=""><textarea id="an-hint" placeholder="Уточнение: «порция ~250 г», «без масла», «соус отдельно»"></textarea><div class="row" style="margin-top:8px"><button id="an-mic" class="micb" hidden>Диктовать</button><button id="an-redo" style="flex:1">Пересчитать с уточнением</button></div></div>
       <div>
         <div class="status" id="an-status"></div>
         <div class="scroll"><table class="items"><thead><tr><th>Продукт</th><th>г</th><th>ккал</th><th>Б</th><th>Ж</th><th>У</th><th></th></tr></thead><tbody id="an-items"></tbody></table></div>
@@ -324,7 +330,7 @@ $('gallery').onchange=e=>{onFile(e.target.files[0]);e.target.value=''};
 $('bytext').onclick=()=>{openDraft(null,'text');$('an-status').textContent=sample?'Напишите, что и сколько вы съели, и нажмите «Посчитать».':'Анализ недоступен — заполните таблицу вручную.';$('an-hint').focus()};
 $('manual').onclick=()=>{openDraft(null,'manual');draft.items.push({name:'',grams:100,kcal:0,p:0,f:0,c:0});drawItems();$('an-status').textContent='Впишите продукты и их калорийность.'};
 $('an-redo').onclick=analyze;
-$('an-cancel').onclick=()=>{ctl?.abort();draft=null;$('an').hidden=true};
+$('an-cancel').onclick=()=>{autoGo=false;if(listening)dict?.stop().catch(()=>{});ctl?.abort();draft=null;$('an').hidden=true};
 $('an-save').onclick=async()=>{
   if(!draft)return;const items=draft.items.filter(i=>i.name||i.kcal);if(!items.length){$('an-status').textContent='Нет продуктов для записи.';return}
   const t=tot(items),now=new Date(),d=new Date(day);d.setHours(now.getHours(),now.getMinutes());
@@ -334,6 +340,35 @@ $('an-save').onclick=async()=>{
   try{await saveMeal(m);draft=null;$('an').hidden=true;window.scrollTo({top:0,behavior:'smooth'})}
   catch(e){$('an-status').textContent='Не удалось сохранить: '+(e.code||e.message)}finally{$('an-save').disabled=false}
 };
+
+/* ---------- dictation ---------- */
+let dict=null,listening=false,base='',autoGo=false;
+function micUI(){
+  $('an-mic').textContent=listening?'Стоп — посчитать':'Диктовать';$('an-mic').classList.toggle('on',listening);
+  $('dict').classList.toggle('on',listening);$('dict').lastChild.textContent=listening?'Слушаю… нажмите, чтобы закончить':'Надиктовать, что съели';
+}
+function startDict(){
+  base=$('an-hint').value;if(base&&!/\s$/.test(base))base+=' ';autoGo=true;
+  dict.start().catch(e=>{autoGo=false;const m={not_granted:'Микрофон не разрешён — можно напечатать текстом.',dismissed:'Диктовка не началась — нажмите ещё раз.',rate_limited:'Микрофон занят, попробуйте через минуту.',unavailable:'Диктовка недоступна в этом окне.'};if(e?.code!=='stopped')$('an-status').textContent=m[e?.code]||'Не удалось включить микрофон.'});
+}
+function toggleDict(){if(listening){dict.stop().catch(()=>{})}else startDict()}
+$('dict').onclick=()=>{
+  if(listening){dict.stop().catch(()=>{});return}
+  openDraft(null,'text');$('an-status').textContent='Говорите: что и сколько съели. Например: «тарелка борща, два куска чёрного хлеба, чай с сахаром». Потом нажмите «Стоп».';startDict();
+};
+$('an-mic').onclick=toggleDict;
+window.claude?.use('dictation')?.then(d=>{
+  if(!d)return;dict=d;$('dict').hidden=false;$('an-mic').hidden=false;
+  d.onPartial(({text})=>{$('an-hint').value=base+text});
+  d.onFinal(({text})=>{base+=text;$('an-hint').value=base});
+  d.onState(({state,reason})=>{
+    listening=state!=='idle';micUI();
+    if(state!=='idle')return;
+    if(reason==='unavailable'){$('dict').hidden=true;$('an-mic').hidden=true}
+    if(autoGo&&(reason==='stopped'||reason==='viewer_stopped')&&draft&&$('an-hint').value.trim()){autoGo=false;analyze()}
+    else if(reason==='upstream_error')$('an-status').textContent='Микрофон или распознавание дали сбой — попробуйте ещё раз.';
+  });
+}).catch(()=>{});
 
 /* ---------- boot ---------- */
 render();initStore();
